@@ -10,6 +10,8 @@
 # Targets:
 #   make               build all formats into bin/
 #   make NOUI=true     DSP only (build hosts without cairo/X11)
+#   make FORMATS=vst3  only the listed formats, colon-separated (used by the
+#                      CI releases: FORMATS=lv2_sep:vst3:clap / vst3 / au)
 #   make install       install the LV2 bundle into $(INSTALL_DIR)
 #   make install-all   also VST3 and CLAP into $(VST3_DIR) / $(CLAP_DIR)
 #   make test          LV2 C-API test harness (MIDI engine behaviour)
@@ -36,6 +38,17 @@ VST3_DIR    ?= $(PREFIX)/lib/vst3
 CLAP_DIR    ?= $(PREFIX)/lib/clap
 BIN_DIR     ?= $(PREFIX)/bin
 
+# Formats built into bin/ (passed to the plugin makefile). The default
+# builds everything locally; the release workflow overrides it per
+# platform with a colon-separated list, so the value needs no shell
+# quoting: FORMATS=lv2_sep:vst3:clap (Linux), FORMATS=vst3 (Windows),
+# FORMATS=au (macOS).
+TARGETS ?= lv2_sep vst3 clap jack
+ifneq ($(FORMATS),)
+TARGETS := $(subst :, ,$(FORMATS))
+endif
+WITH_LV2 := $(if $(filter lv2 lv2_sep,$(TARGETS)),true,false)
+
 TTL_GEN := dpf/utils/lv2_ttl_generator
 
 .PHONY: screenshot all plugin ttl brand presets modgui install install-all test test-clap test-ui test-modgui test-all clean distclean
@@ -53,8 +66,9 @@ $(TTL_GEN): dpf/Makefile.plugins.mk
 	$(MAKE) -C dpf/utils/lv2-ttl-generator
 
 plugin: dpf/Makefile.plugins.mk
-	$(MAKE) -C plugins/Stringler NOUI=$(NOUI)
+	$(MAKE) -C plugins/Stringler NOUI=$(NOUI) TARGETS="$(TARGETS)"
 
+ifeq ($(WITH_LV2),true)
 # generate the LV2 TTL (incl. presets.ttl from the plugin programs) and
 # add the static modgui
 ttl: plugin $(TTL_GEN) modgui
@@ -70,6 +84,10 @@ ttl: plugin $(TTL_GEN) modgui
 	rm -rf $(BUNDLE)/modgui
 	cp -r modgui $(BUNDLE)/modgui
 	mv $(BUNDLE)/modgui/modgui.ttl $(BUNDLE)/modgui.ttl
+else
+ttl: plugin
+	@echo "TARGETS=$(TARGETS): no LV2 bundle, skipping the TTL/modgui step"
+endif
 
 brand:
 	python3 tools/gen_brand.py --font Bitcount --text dataforte --ns sl_brand --out BrandPath.hpp
