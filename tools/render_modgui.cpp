@@ -176,7 +176,9 @@ static bool write_modgui_text(const std::string& dir)
     css += ".sl-pedal { position: relative; width: " + px(W) + "; height: " + px(H) +
            "; background-image: url(/resources/pedal.png{{{ns}}}); background-size: " +
            px(W) + " " + px(H) + "; background-repeat: no-repeat; }\n";
-    css += ".sl-pedal .sl-select { position: absolute; }\n";
+    // the enumeration selects are clickable controls too, so they need the same
+    // z-index treatment as the film strips above
+    css += ".sl-pedal .sl-select { position: absolute; z-index: 30; }\n";
     css += ".sl-pedal .sl-select select { width: 100%; height: 100%; box-sizing: border-box; "
            "background: #12100d; color: #d9ccb8; border: 1px solid rgba(199,120,64,0.55); "
            "border-radius: 4px; font-family: \"DejaVu Sans Condensed\", sans-serif; "
@@ -186,8 +188,12 @@ static bool write_modgui_text(const std::string& dir)
            "width: 0; height: 0; border-left: 3px solid transparent; "
            "border-right: 3px solid transparent; border-top: 4px solid #cfc8b8; "
            "opacity: 0.75; pointer-events: none; }\n";
+    // z-index: mod-ui lays an invisible .mod-drag-handle over the whole pedal
+    // with z-index 20 (html/css/pedals.css), so a control without a z-index
+    // never receives clicks or wheel events - only the footswitch, which mod-ui
+    // gives z-index 20 and a later place in the DOM. 30 puts ours above it.
     css += ".sl-pedal .sl-knob, .sl-pedal .sl-toggle, .sl-pedal .sl-led,"
-           " .sl-pedal .sl-foot { position: absolute; cursor: pointer; }\n";
+           " .sl-pedal .sl-foot { position: absolute; cursor: pointer; z-index: 30; }\n";
 
     for (const Control& c : kControls) {
         const char* sym = symOf(c);
@@ -231,9 +237,13 @@ static bool write_modgui_text(const std::string& dir)
     }
 
     html += "    <div class=\"sl-led mod-light\" mod-role=\"bypass-light\"></div>\n";
-    css += ".sl-pedal .sl-led { " + place(LED_X, LED_Y, LED_BOX) + " " +
-           film("led.png", 2, LED_BOX) + " }\n";
-    css += ".sl-pedal .sl-led.on { background-position: -" + px(LED_BOX) + " 0px; }\n";
+    css += ".mod-pedal.sl-pedal .sl-led { " + place(LED_X, LED_Y, LED_BOX) + " " +
+           film("led.png", 2, LED_BOX) + " background-position: 0px 0px; }\n";
+    // the bypass light: mod-ui styles every .mod-light.on/.off with its own
+    // 32x32 red-light images (.mod-pedal .mod-light.on/.off in pedals.css),
+    // which would replace our 2-frame strip and stretch/crop it. Out-specify it.
+    css += ".mod-pedal.sl-pedal .sl-led.off { background-position: 0px 0px; }\n";
+    css += ".mod-pedal.sl-pedal .sl-led.on { background-position: -" + px(LED_BOX) + " 0px; }\n";
 
     html += kJacks;
     html += "</div>\n";
