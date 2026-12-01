@@ -6,8 +6,14 @@
  * the artwork's control table:
  *   knobs        drag up/down (Shift: fine), mouse wheel, double-click
  *                resets to the default
- *   switches     click toggles MODE / LEGATO
+ *   toggles      click the MONO/POLY, AUDIO/MIDI/BOTH or OFF/ON cell
+ *   selectors    click/drag/wheel to step, the SPLIT readout has a spinner
  *   footswitch   click toggles bypass
+ *
+ * Live note, velocity and gate data arrives as output parameters: the
+ * DSP writes the tracker/voice snapshot into read-only LV2 control
+ * outputs every block and the host forwards them to the UI, which
+ * redraws the note display and the gate meter.
  *
  * Copyright (C) 2026 Dataforte
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -18,14 +24,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
 START_NAMESPACE_DISTRHO
-
 using DGL_NAMESPACE::CairoGraphicsContext;
 
-static_assert(static_cast<int>(sl_art::P_COUNT) == static_cast<int>(kParamCount), "artwork and plugin parameter lists differ");
+static_assert(static_cast<int>(sl_art::P_COUNT) == static_cast<int>(kParamInputCount), "artwork and plugin parameter lists differ");
 
 class UIStringler : public UI
 {
@@ -47,6 +53,17 @@ public:
 protected:
     void uiIdle() override
     {
+        // input meter: fast attack, slow release
+        const int shown = fState.disp.level;
+        if (fTargetLevel >= shown)
+            fState.disp.level = fTargetLevel;
+        else
+            fState.disp.level = shown - std::max(1, (shown - fTargetLevel) / 4);
+        if (fState.disp.level != fShownLevel) {
+            fShownLevel = fState.disp.level;
+            repaint();
+        }
+
         if (fHoverParam < 0 || fTooltip)
             return;
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -62,6 +79,41 @@ protected:
     {
         if (index < static_cast<uint32_t>(sl_art::P_COUNT)) {
             fState.value[index] = value;
+            repaint();
+            return;
+        }
+
+        // live engine values (LV2 output control ports, see
+        // DistrhoPluginInfo.h); the host forwards them while the UI is open
+        switch (index) {
+        case kParamOutLevel:
+            fTargetLevel = std::max(0, std::min(127, static_cast<int>(std::lround(value))));
+            return;   // applied with the meter envelope in uiIdle()
+        case kParamOutGatePass:
+            fState.disp.gatePass = value > 0.5f;
+            repaint();
+            return;
+        case kParamOutRawNote:
+            fState.disp.rawNote = static_cast<int>(std::lround(value));
+            repaint();
+            return;
+        case kParamOutRawCents:
+            fState.disp.rawCents = static_cast<int>(std::lround(value));
+            repaint();
+            return;
+        case kParamOutVoiceCount:
+            fState.disp.count = std::max(0, std::min(4, static_cast<int>(std::lround(value))));
+            repaint();
+            return;
+        default:
+            break;
+        }
+        if (index >= static_cast<uint32_t>(kParamOutNote0) &&
+            index < static_cast<uint32_t>(kParamCount)) {
+            const bool isNote = ((index - kParamOutNote0) % 2) == 0;
+            const int i = static_cast<int>(index - kParamOutNote0) / 2;
+            if (isNote) fState.disp.note[i] = static_cast<int>(std::lround(value));
+            else        fState.disp.vel[i] = static_cast<int>(std::lround(value));
             repaint();
         }
     }
@@ -129,6 +181,16 @@ protected:
         }
 
         if (c->kind == sl_art::kSelect) {
+            // the split readout carries a spinner: the right-hand arrows
+            // step up/down, the rest of the field behaves like a selector
+            if (c->param == sl_art::P_SPLIT) {
+                const double x = (ev.pos.getX() - fOffX) / fScale;
+                const double y = (ev.pos.getY() - fOffY) / fScale;
+                if (x > c->x + c->w / 2 - 26) {
+                    stepSplit(y < c->y ? +1 : -1);
+                    return true;
+                }
+            }
             fSelectDrag = c->param;
             fSelectY = ev.pos.getY();
             fSelectIndex = currentIndex(c->param);
@@ -139,13 +201,20 @@ protected:
             return true;
         }
 
-        // switches: 2-state toggles, or N-state cycling switches (SOURCE)
+        // segmented toggles: select the clicked cell directly
+        int count = 0;
+        const char* const* const labels = sl_art::toggleLabels(c->param, count);
+        if (labels != nullptr && count > 0) {
+            const double x = (ev.pos.getX() - fOffX) / fScale;
+            int idx = static_cast<int>(std::floor((x - (c->x - c->w / 2)) / (c->w / count)));
+            if (idx < 0) idx = 0;
+            if (idx > count - 1) idx = count - 1;
+            setValue(c->param, static_cast<float>(idx), true);
+            return true;
+        }
+
         const float cur = fState.value[c->param];
-        const int steps = static_cast<int>(c->max) + 1;
-        const float next = (steps > 2)
-            ? static_cast<float>((static_cast<int>(std::lround(cur)) + 1) % steps)
-            : (cur > 0.5f ? 0.0f : 1.0f);
-        setValue(c->param, next, true);
+        setValue(c->param, cur > 0.5f ? 0.0f : 1.0f, true);
         return true;
     }
 
@@ -199,6 +268,18 @@ protected:
                 setValue(c->param, static_cast<float>(items[idx].value), true);
             return true;
         }
+        if (c->kind == sl_art::kToggle) {
+            int count = 0;
+            const char* const* const labels = sl_art::toggleLabels(c->param, count);
+            if (labels == nullptr || count <= 0)
+                return false;
+            int idx = static_cast<int>(std::lround(fState.value[c->param]));
+            idx += ev.delta.getY() > 0 ? 1 : -1;
+            if (idx < 0) idx = 0;
+            if (idx > count - 1) idx = count - 1;
+            setValue(c->param, static_cast<float>(idx), true);
+            return true;
+        }
         if (c->kind != sl_art::kKnob)
             return false;
         const double step = (c->max - c->min) / ((ev.mod & kModifierShift) ? 500.0 : 50.0);
@@ -223,6 +304,10 @@ private:
     double fHoverX = 0.0, fHoverY = 0.0;
     std::chrono::steady_clock::time_point fHoverSince;
     bool fTooltip = false;
+
+    // live input meter (fed by the output parameters)
+    int fTargetLevel = 0;
+    int fShownLevel = 0;
 
     void hideTooltip()
     {
@@ -249,11 +334,8 @@ private:
 
     static std::string noteName(const int note)
     {
-        static const char* const names[12] = { "C", "C#", "D", "D#", "E", "F",
-                                               "F#", "G", "G#", "A", "A#", "B" };
         char buf[16];
-        std::snprintf(buf, sizeof buf, "%s%d", names[((note % 12) + 12) % 12],
-                      note / 12 - 1);
+        sl_art::note_name(note, buf, sizeof buf);
         return buf;
     }
 
@@ -278,11 +360,14 @@ private:
         case sl_art::P_WHEEL:      return "Chord Wheel: " + enumLabel(sl_names::kWheel, sl_names::kWheelCount);
         case sl_art::P_TRANSPOSE:  std::snprintf(buf, sizeof buf, "Transpose: %+d st", i); break;
         case sl_art::P_SCALE:      return "Scale Filter: " + enumLabel(sl_names::kScale, sl_names::kScaleCount);
-        case sl_art::P_ROOT:       return "Root: " + noteName(i);
+        case sl_art::P_ROOT:       return "Root: " + enumLabel(sl_names::kRoot, sl_names::kRootCount);
         case sl_art::P_OCTDOWN:
             if (v <= 0.0f) return "Octave Down: Off";
             std::snprintf(buf, sizeof buf, "Octave Down: %.0f%%", v * 100.0f); break;
-        case sl_art::P_SPLIT:      return "Split Pitch: " + (i ? noteName(i) : std::string("Off"));
+        case sl_art::P_SPLIT:
+            if (i <= 0) return "Split Pitch: Off";
+            std::snprintf(buf, sizeof buf, "Split Pitch: %s (%d)", noteName(i).c_str(), i);
+            break;
         case sl_art::P_LOWS:       std::snprintf(buf, sizeof buf, "Low Ch: %d", i); break;
         case sl_art::P_HIGHCH:     std::snprintf(buf, sizeof buf, "High Ch: %d", i); break;
         case sl_art::P_BRIGHT_AMT: std::snprintf(buf, sizeof buf, "Brightness Amt: %.0f%%", v * 100.0f); break;
@@ -376,6 +461,22 @@ private:
         idx += dir;
         if (idx >= 0 && idx < count)
             setValue(param, static_cast<float>(items[idx].value), false);
+    }
+
+    void stepSplit(const int dir)
+    {
+        int count = 0;
+        const sl_names::Item* const items = sl_art::selectItems(sl_art::P_SPLIT, count);
+        if (items == nullptr || count <= 0)
+            return;
+        int idx = currentIndex(sl_art::P_SPLIT);
+        if (idx < 0)
+            idx = 0;
+        idx += dir;
+        if (idx < 0) idx = 0;
+        if (idx > count - 1) idx = count - 1;
+        if (items[idx].value != static_cast<int>(std::lround(fState.value[sl_art::P_SPLIT])))
+            setValue(sl_art::P_SPLIT, static_cast<float>(items[idx].value), true);
     }
 
     static const sl_art::Control* control(const int param)

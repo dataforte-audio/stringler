@@ -1,6 +1,6 @@
 /*
  * Stringler - guitar MIDI: turns MIDI notes into expressive guitar MIDI.
- * DPF plugin wrapper. The audio path is a transparent stereo passthrough;
+ * DPF plugin wrapper. The audio path is a transparent mono passthrough;
  * all instrument logic is MIDI-side:
  *
  *   note on -> gate (velocity) -> pitch transforms (chord shift,
@@ -269,7 +269,7 @@ struct AudioTracker
     static constexpr int kMaxVoices = 8;  // tracked + pending
     static constexpr int kHarmonics = 8;  // comb length
 
-    struct PVoice { int note; int stable; int miss; bool on; };
+    struct PVoice { int note; int stable; int miss; bool on; int vel; };
 
     double sr = 48000.0;
     int window = 1408, hop = 256, lagMin = 40, lagMax = 686, fftN = 4096;
@@ -291,6 +291,11 @@ struct AudioTracker
     int tracked = 0, cand = -1, stable = 0, silence = 0;
     PVoice pv[kMaxVoices];
     int pvCount = 0;
+    // live values for the UI telemetry (written by analyse())
+    int lastVel = 0;
+    bool lastAbove = false;
+    int lastRawNote = -1;
+    float lastCents = 0.0f;
 
     void configure(double sampleRate)
     {
@@ -400,6 +405,10 @@ struct AudioTracker
         stable = 0;
         silence = 0;
         pvCount = 0;
+        lastVel = 0;
+        lastAbove = false;
+        lastRawNote = -1;
+        lastCents = 0.0f;
     }
 
     /* release every note the tracker currently holds */
@@ -501,12 +510,12 @@ struct AudioTracker
     }
 
     template <typename NoteOn, typename Bend, typename NoteOff>
-    void processAudio(const float* l, const float* r, const uint32_t frames,
+    void processAudio(const float* in, const uint32_t frames,
                       const double blockStart, const float gateVel, const bool poly,
                       NoteOn onNote, Bend onBend, NoteOff offNote)
     {
         for (uint32_t i = 0; i < frames; ++i) {
-            const float x = 0.5f * (l[i] + r[i]);
+            const float x = in[i];
             hist[histFill] = x;
             if (++histFill == ring)
                 histFill = 0;
@@ -543,6 +552,8 @@ struct AudioTracker
         if (vel < 0) vel = 0;
         if (vel > 127) vel = 127;
         const bool above = (db > -70.0f) && (vel >= static_cast<int>(gateVel));
+        lastVel = vel;
+        lastAbove = above;
 
         if (poly) {
             if (above && hist2Count >= window2)
@@ -563,6 +574,8 @@ struct AudioTracker
         if (++silence >= 2 && sounding) {
             offNote(tracked, frame);
             sounding = false;
+            lastRawNote = -1;
+            lastCents = 0.0f;
         }
         cand = -1;
         stable = 0;
@@ -664,6 +677,8 @@ struct AudioTracker
             const float delta = midi - static_cast<float>(tracked);
             if (std::fabs(delta) <= bendWindow) {
                 onBend(tracked, delta * 100.0f, frame);
+                lastRawNote = tracked;
+                lastCents = delta * 100.0f;
                 cand = tracked;
                 stable = stableNeed;
                 return;
@@ -686,6 +701,8 @@ struct AudioTracker
         onBend(note, cents, frame);
         tracked = note;
         sounding = true;
+        lastRawNote = note;
+        lastCents = cents;
     }
 
     // Harmonic-comb multi-pitch: score every guitar note over harmonics
@@ -818,6 +835,8 @@ struct AudioTracker
                     hit = true;
             if (hit) {
                 pv[v].miss = 0;
+                if (pv[v].on)
+                    pv[v].vel = std::max(vel, 1);
             } else if (++pv[v].miss >= 2) {
                 if (pv[v].on)
                     offNote(pv[v].note, frame);
@@ -837,10 +856,11 @@ struct AudioTracker
                 }
             if (v < 0) {
                 if (pvCount < kMaxVoices)
-                    pv[pvCount++] = PVoice{ det[i], 1, 0, false };
+                    pv[pvCount++] = PVoice{ det[i], 1, 0, false, 0 };
             } else if (!pv[v].on) {
                 if (++pv[v].stable >= stableNeed) {
-                    onNote(pv[v].note, std::max(vel, 1), frame, blockStart);
+                    pv[v].vel = std::max(vel, 1);
+                    onNote(pv[v].note, pv[v].vel, frame, blockStart);
                     pv[v].on = true;
                 }
             }
@@ -884,7 +904,7 @@ public:
     PluginStringler()
         : Plugin(kParamCount, preset_data::kCount, 0)
     {
-        for (uint32_t i = 0; i < kParamCount; ++i)
+        for (uint32_t i = 0; i < kParamInputCount; ++i)
             fParams[i] = (i == kParamBypass) ? 0.0f
                                              : preset_data::kDefaults.value[i];
         fFrame = 0.0;
@@ -910,21 +930,83 @@ protected:
     const char* getMaker() const override { return "Dataforte"; }
     const char* getHomePage() const override { return "https://dataforte.net"; }
     const char* getLicense() const override { return "GPL-2.0-or-later"; }
-    uint32_t getVersion() const override { return d_version(0, 9, 1); }
+    uint32_t getVersion() const override { return d_version(0, 10, 0); }
 
     void initAudioPort(bool input, uint32_t index, AudioPort& port) override
     {
-        port.groupId = kPortGroupStereo;
+        (void)index;
+        port.groupId = kPortGroupMono;
         Plugin::initAudioPort(input, index, port);
         // unique symbols: hosts (Carla, mod-ui) map ports by symbol
-        port.symbol = (index == 0) ? (input ? "in" : "out")
-                                   : (input ? "in_r" : "out_r");
-        port.name   = (index == 0) ? (input ? "In L" : "Out L")
-                                   : (input ? "In R" : "Out R");
+        port.symbol = input ? "in" : "out";
+        port.name   = input ? "In" : "Out";
+    }
+
+    // Live read-only engine values for the GUI (LV2 output control ports).
+    static void initTelemetryParameter(const uint32_t index, Parameter& p)
+    {
+        p.hints = kParameterIsOutput | kParameterIsInteger;
+        p.ranges.min = 0.0f;
+        p.ranges.max = 127.0f;
+        p.ranges.def = 0.0f;
+        switch (index) {
+        case kParamOutLevel:
+            p.name = "Input Level"; p.shortName = "Level"; p.symbol = "out_level";
+            p.description = "Detected input level as velocity (0..127)";
+            break;
+        case kParamOutGatePass:
+            p.name = "Gate Open"; p.shortName = "Gate"; p.symbol = "out_gate";
+            p.ranges.max = 1.0f;
+            p.description = "1 while the input level is at or above the gate";
+            break;
+        case kParamOutRawNote:
+            p.name = "Input Note"; p.shortName = "Note"; p.symbol = "out_note";
+            p.ranges.min = -1.0f;
+            p.ranges.def = -1.0f;
+            p.description = "Detected (audio) or incoming (MIDI) note, -1 = none";
+            break;
+        case kParamOutRawCents:
+            p.name = "Input Cents"; p.shortName = "Cents"; p.symbol = "out_cents";
+            p.ranges.min = -100.0f; p.ranges.max = 100.0f;
+            p.description = "Audio tracker pitch offset from the detected note";
+            break;
+        case kParamOutVoiceCount:
+            p.name = "Voice Count"; p.shortName = "Voices"; p.symbol = "out_voices";
+            p.ranges.max = 4.0f;
+            p.description = "Number of sounding notes (up to four are reported)";
+            break;
+        default:
+            if ((index - kParamOutNote0) % 2 == 0) {
+                static const char* const names[4] = { "Voice 1 Note", "Voice 2 Note",
+                                                      "Voice 3 Note", "Voice 4 Note" };
+                static const char* const shorts[4] = { "N1", "N2", "N3", "N4" };
+                static const char* const symbols[4] = { "out_note0", "out_note1",
+                                                        "out_note2", "out_note3" };
+                const int i = static_cast<int>(index - kParamOutNote0) / 2;
+                p.name = names[i]; p.shortName = shorts[i]; p.symbol = symbols[i];
+                p.ranges.min = -1.0f;
+                p.ranges.def = -1.0f;
+                p.description = "Sounding note, -1 = slot idle";
+            } else {
+                static const char* const names[4] = { "Voice 1 Velocity", "Voice 2 Velocity",
+                                                      "Voice 3 Velocity", "Voice 4 Velocity" };
+                static const char* const shorts[4] = { "V1", "V2", "V3", "V4" };
+                static const char* const symbols[4] = { "out_vel0", "out_vel1",
+                                                        "out_vel2", "out_vel3" };
+                const int i = static_cast<int>(index - kParamOutVel0) / 2;
+                p.name = names[i]; p.shortName = shorts[i]; p.symbol = symbols[i];
+                p.description = "Velocity of the sounding note (0..127)";
+            }
+            break;
+        }
     }
 
     void initParameter(const uint32_t index, Parameter& p) override
     {
+        if (index >= kParamInputCount) {
+            initTelemetryParameter(index, p);
+            return;
+        }
         p.hints = kParameterIsAutomatable;
         p.ranges.min = 0.0f;
         p.ranges.max = 1.0f;
@@ -1133,19 +1215,34 @@ protected:
     {
         if (index >= preset_data::kCount)
             return;
-        for (uint32_t i = 0; i < kParamCount; ++i)
+        for (uint32_t i = 0; i < kParamInputCount; ++i)
             fParams[i] = (i == kParamBypass) ? fParams[i]
                                              : preset_data::kEntries[index].value[i];
     }
 
     float getParameterValue(const uint32_t index) const override
     {
-        return index < kParamCount ? fParams[index] : 0.0f;
+        if (index < kParamInputCount)
+            return fParams[index];
+        switch (index) {
+        case kParamOutLevel:      return static_cast<float>(fLive.level);
+        case kParamOutGatePass:   return static_cast<float>(fLive.gatePass);
+        case kParamOutRawNote:    return static_cast<float>(fLive.rawNote);
+        case kParamOutRawCents:   return static_cast<float>(fLive.rawCents);
+        case kParamOutVoiceCount: return static_cast<float>(fLive.count);
+        default: break;
+        }
+        if ((index - kParamOutNote0) % 2 == 0) {
+            const int i = static_cast<int>(index - kParamOutNote0) / 2;
+            return (i >= 0 && i < 4) ? static_cast<float>(fLive.note[i]) : -1.0f;
+        }
+        const int i = static_cast<int>(index - kParamOutVel0) / 2;
+        return (i >= 0 && i < 4) ? static_cast<float>(fLive.vel[i]) : 0.0f;
     }
 
     void setParameterValue(const uint32_t index, float value) override
     {
-        if (index >= kParamCount)
+        if (index >= kParamInputCount)
             return;
         const bool wasBypassed = fParams[kParamBypass] > 0.5f;
         fParams[index] = value;
@@ -1165,6 +1262,9 @@ protected:
         fTracker.configure(getSampleRate());
         fLastSource = -1;
         fLastPoly = false;
+        fLive = Live();
+        fLastMidiNote = -1;
+        fLastMidiVel = 0;
     }
 
     void sampleRateChanged(double newSampleRate) override
@@ -1180,14 +1280,12 @@ protected:
     void run(const float** inputs, float** outputs, const uint32_t frames,
              const MidiEvent* midiEvents, const uint32_t midiEventCount) override
     {
-        // transparent stereo passthrough (kept running while bypassed so
+        // transparent mono passthrough (kept running while bypassed so
         // re-engaging is seamless); hosts may pass the same buffer in and
         // out, so only copy when they differ
         if (frames != 0) {
             if (outputs[0] != inputs[0])
                 std::memcpy(outputs[0], inputs[0], frames * sizeof(float));
-            if (outputs[1] != inputs[1])
-                std::memcpy(outputs[1], inputs[1], frames * sizeof(float));
         }
         if (frames == 0)
             return;
@@ -1236,6 +1334,8 @@ protected:
             fTracker.reset();
             fLastSource = src;
             fLastPoly = poly;
+            fLastMidiNote = -1;
+            fLastMidiVel = 0;
         }
 
         if (bypassed) {
@@ -1246,6 +1346,7 @@ protected:
             for (uint32_t i = 0; i < midiEventCount; ++i)
                 writeMidiEvent(midiEvents[i]);   // untouched passthrough
             fFrame = blockEnd;
+            publishTelemetry(true);
             return;
         }
 
@@ -1254,7 +1355,7 @@ protected:
         if (src == 0 || src == 2) {
             const float gateVel = fParams[kParamGate] * 127.0f;
             fTracker.processAudio(
-                inputs[0], inputs[1], frames, blockStart, gateVel, poly,
+                inputs[0], frames, blockStart, gateVel, poly,
                 [this](int note, int vel, uint32_t frame, double bs) {
                     handleNoteOn(0, note, vel, frame, bs);
                 },
@@ -1274,8 +1375,11 @@ protected:
                 case kNoteOn:
                     if (ev.d2 == 0)
                         handleNoteOff(ev.ch, ev.d1, ev.frame);
-                    else
+                    else {
+                        fLastMidiNote = ev.d1;
+                        fLastMidiVel = ev.d2;
                         handleNoteOn(ev.ch, ev.d1, ev.d2, ev.frame, blockStart);
+                    }
                     break;
                 case kNoteOff:
                     handleNoteOff(ev.ch, ev.d1, ev.frame);
@@ -1296,6 +1400,7 @@ protected:
             }
         }
         fFrame = blockEnd;
+        publishTelemetry(false);
     }
 
 private:
@@ -1708,6 +1813,100 @@ private:
                 releaseVoice(v, frame);
     }
 
+    // ----------------------------------------------------------------
+    // live UI telemetry (read-only output parameters for the cairo UI)
+    // ----------------------------------------------------------------
+    struct Live {
+        int level = 0;
+        int gatePass = 0;
+        int rawNote = -1;
+        int rawCents = 0;
+        int count = 0;
+        int note[4] = { -1, -1, -1, -1 };
+        int vel[4] = { 0, 0, 0, 0 };
+    };
+
+    void publishTelemetry(const bool bypassed)
+    {
+        const int src = static_cast<int>(std::lround(fParams[kParamSource]));
+        const int gateVel = static_cast<int>(std::lround(fParams[kParamGate] * 127.0f));
+        const bool poly = fParams[kParamMode] > 0.5f;
+
+        int level = 0, pass = 0, rawNote = -1, rawCents = 0;
+        if (!bypassed) {
+            if (src == 0 || src == 2) {
+                level = fTracker.lastVel;
+                pass = fTracker.lastAbove ? 1 : 0;
+                rawNote = fTracker.lastRawNote;
+                rawCents = static_cast<int>(std::lround(fTracker.lastCents));
+            } else {
+                level = fLastMidiVel;
+                pass = (fLastMidiVel >= gateVel && fLastMidiVel > 0) ? 1 : 0;
+                rawNote = fLastMidiNote;
+            }
+        }
+
+        // sounding roots; show the primary voice in mono, the four lowest
+        // pitches in poly (a stable order for the display slots)
+        int notes[4] = { -1, -1, -1, -1 };
+        int vels[4] = { 0, 0, 0, 0 };
+        int count = 0;
+        if (!bypassed) {
+            if (!poly) {
+                const Voice* v = (fPrimary != nullptr && fPrimary->active) ? fPrimary : nullptr;
+                if (v == nullptr)
+                    for (const auto& x : fVoices)
+                        if (x.active) { v = &x; break; }
+                if (v != nullptr) {
+                    notes[0] = v->gliding ? v->toPitch : v->pitch;
+                    vels[0] = v->vel;
+                    count = 1;
+                }
+            } else {
+                for (const auto& v : fVoices) {
+                    if (!v.active)
+                        continue;
+                    const int n = v.pitch;
+                    if (count < 4) {
+                        notes[count] = n;
+                        vels[count] = v.vel;
+                        ++count;
+                    } else {
+                        int hi = 0;
+                        for (int i = 1; i < 4; ++i)
+                            if (notes[i] > notes[hi])
+                                hi = i;
+                        if (n < notes[hi]) {
+                            notes[hi] = n;
+                            vels[hi] = v.vel;
+                        }
+                    }
+                }
+                for (int i = 1; i < count; ++i) {
+                    const int n = notes[i], v = vels[i];
+                    int j = i - 1;
+                    while (j >= 0 && notes[j] > n) {
+                        notes[j + 1] = notes[j];
+                        vels[j + 1] = vels[j];
+                        --j;
+                    }
+                    notes[j + 1] = n;
+                    vels[j + 1] = v;
+                }
+            }
+        }
+
+        fLive.level = level;
+        fLive.gatePass = pass;
+        fLive.rawNote = rawNote;
+        fLive.rawCents = rawCents;
+        fLive.count = count;
+        for (int i = 0; i < 4; ++i) {
+            fLive.note[i] = notes[i];
+            fLive.vel[i] = vels[i];
+        }
+    }
+
     static int clampVel(int v)
     {
         if (v < 1) v = 1;
@@ -1717,7 +1916,7 @@ private:
 
     static constexpr int K_VOICES = 24;
     Voice fVoices[K_VOICES];
-    float fParams[kParamCount];
+    float fParams[kParamInputCount];
     double fFrame = 0.0;       // absolute frame counter
     int fWheelIdx = 0;
     bool fPendingFlush = false;
@@ -1728,6 +1927,10 @@ private:
     int fLastSource = -1;
     bool fLastPoly = false;
     int fLastBendOut = 8192;
+    // live engine values exported as output parameters for the UI
+    Live fLive;
+    int fLastMidiNote = -1;
+    int fLastMidiVel = 0;
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginStringler)
 };

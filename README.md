@@ -47,8 +47,9 @@ stealing, scale filtering, split and the rest apply unchanged.
   retrigger, 50 % = ±1.5 semitones, 100 % = ±2.8 semitones (capped by the
   BEND range). Poly tracks note-level only.
 
-The tracker section on the face carries the settings recovered from the
-original's tracker page:
+The tracker controls (LOWEST, PITCH RES, TILT and JITTER) sit under the
+live display; BEND/TRIG lives in the expressivity section because it
+decides how pitch movement is played.
 
 | Control | Meaning |
 |---|---|
@@ -112,14 +113,14 @@ MIDI in ────────────────────┘         
 - **Bypass** — the designated bypass parameter; the MIDI passes through
   untouched while bypassed.
 
-The audio ports are a transparent stereo passthrough (a plain buffer
+The audio ports are a transparent mono passthrough (a plain buffer
 copy), so the plugin also loads in hosts and pedalboards that expect an
 effect; all of Stringler's processing is MIDI.
 
 ## Controls
 
-All parameters are LV2 control ports (port 6 + parameter index). The
-bypass parameter is exported as the `lv2:enabled` port (35), so hosts that
+All parameters are LV2 control ports (port 4 + parameter index). The
+bypass parameter is exported as the `lv2:enabled` port (33), so hosts that
 understand it show their own bypass control. Parameters with named values
 (tracking mode, legato, source, chord wheel, scales, root) are declared as
 LV2/CLAP/VST3 **enumerations**, so hosts present them as dropdowns with the
@@ -188,29 +189,53 @@ They are data, not code.
 ## GUI
 
 Both GUIs draw the same pedal: a dark graphite faceplate with a copper
-wordmark, three rows of brass knobs (tracking / expression / harmony), two
-rows of small black knobs for dynamics and routing, two slide switches
-(MODE, LEGATO), a TRACKER row (LOWEST, PITCH RES, TILT, JITTER,
-Bend/Trig), a Source switch, a footswitch and an LED. The switches are
-symbolic: Mode is flanked by a single note (mono) and a three-note chord
-(poly); Legato by two detached notes and two slurred ones; Source by a
-waveform (audio), a five-pin DIN connector (MIDI) and both together.
-Related controls are boxed together (VIBRATO, SCALE FILTER, ROUTING). The parameters with
-named values that used to be knobs — CHORD WHEEL, SCALE and ROOT — are
-selector badges: click the arrows (or use the wheel) to step through Off,
-Major, Minor, Diminished, the seventeen scales/notes, the MIDI channels
-(Low Ch, High Ch, Out Ch) and the split note (E2…E4, between the two
-channel selectors). Long lists can also be dragged. The chord wheel badge
-draws a small chord symbol (the dot spacing follows the major/minor/
-diminished intervals) beside the name. Names and branding are our own.
+wordmark, organised in three panels plus the footswitch field.
+
+- **TRACK & GATE** — the live display, MONO/POLY and AUDIO/MIDI/BOTH
+  segmented selectors, the GATE knob with a live input-level meter, and
+  the tracker knobs (LOWEST, PITCH RES, TILT, JITTER).
+- **EXPRESSIVITY** — BEND RANGE, GLIDE TIME, VIB DEPTH and VIB RATE on
+  the first row; NOTE STEAL, the LEGATO toggle, BEND/TRIG and OCT DOWN on
+  the second.
+- **MIDI PROCESSING** — SCALE FILTER and ROOT, SHIFT and CHORD WHEEL;
+  TRANSPOSE, the SPLIT readout, the LOW/HIGH/OUT channel selectors and
+  the brightness/loudness CC dynamics.
+
+The display is live. In MONO it shows the sounding note big (e.g. B3)
+with its MIDI number, that note's velocity as a column of segments and
+the raw detector note plus cents underneath. In POLY it shows four voice
+cards — the note name, a velocity bar and the velocity number — ordered
+low to high. The display follows the notes the engine is actually
+sounding, after the gate, scale filter and transposes, so a note the
+scale swallows never appears; when the gate closes the note dims and the
+meter says BELOW GATE. The gate meter draws the current input level as
+segments, the gate threshold as a bright tick and the pass state as a
+lamp (GATE OPEN / BELOW GATE).
+
+The SPLIT readout is a small segmented display with both representations
+of the split pitch: note/octave on the left, the MIDI note number on the
+right, and up/down spinner arrows. Clicking the arrows steps the split;
+the wheel and a vertical drag also step it. Named values (scale, root,
+chord wheel, channels, split) are selector badges: click the arrows (or
+use the wheel) to step through them; long lists can also be dragged. The
+chord wheel badge draws a small chord symbol (the dot spacing follows
+the major/minor/diminished intervals). The segmented selectors are
+clicked directly: MONO/POLY, AUDIO/MIDI/BOTH, OFF/ON.
+
+Live values are exported as read-only LV2 output control ports; mod-host
+forwards them to the UI while it is open (the same mechanism mod-ui uses
+for meters). The modgui is a static image like every modgui, so it shows
+the panel at rest.
 
 - **Desktop** (LV2, VST3, CLAP, standalone): vector cairo drawing, so it
   scales cleanly. The aspect ratio is kept and the host's HiDPI factor is
   honoured. Drag knobs up/down (Shift for fine), use the wheel,
-  double-click to reset, click switches and the footswitch. Hover a control
-  for half a second to see its name and current value in a tooltip.
+  double-click to reset, click the segmented cells and the footswitch.
+  Hover a control for half a second to see its name and current value in
+  a tooltip.
 - **modgui**: `modgui/` is rendered from the same artwork
-  (`make modgui`), with film-strip knobs and switches at 2× resolution.
+  (`make modgui`), with film-strip knobs and segmented switches at 2×
+  resolution.
 
 House rule: pedal-face UIs use cairo (CPU raster, no OpenGL), so the
 desktop UI, the modgui and the screenshots come from one drawing routine.
@@ -234,7 +259,7 @@ make modgui         # re-render modgui/ from the artwork
 make screenshot     # re-render screenshot.png from the artwork
 ```
 
-There is no audio DSP to generate: the audio path is a stereo passthrough
+There is no audio DSP to generate: the audio path is a mono passthrough
 (a buffer copy in `run()`), and all instrument logic lives in the MIDI
 engine — the DPF plugin class (`plugins/Stringler/PluginStringler.cpp`).
 Raw `MidiEvent` arrays arrive in `run()`, are decoded, processed and
@@ -243,8 +268,10 @@ top of the next block, since writes are only legal inside `run()`).
 
 The LV2 plugin uses the atom/events ports for MIDI (this DPF revision
 routes MIDI through `lv2:AtomPort` sequences of `lv2:MidiEvent`, not the
-legacy MIDI ports): ports 0–3 are the stereo audio in/out, 4/5 the event
-in/out and 6…29 the 24 control ports.
+legacy MIDI ports): port 0 is the mono audio input, 1 the mono audio
+output, 2/3 the event in/out, 4…33 the 30 user parameters and 34…46 the
+live read-only outputs for the display (input level, gate state, detector
+note/cents, voice count and the four note/velocity pairs).
 
 ## Tests
 
@@ -254,12 +281,14 @@ in/out and 6…29 the 24 control ports.
   polyphonic stealing, legato glide timing (deferred landing and pitch
   bend ramp), a 4096-block fuzz run and three other sample rates. It also
   feeds synthetic audio to the tracker (notes E2–E4, velocity from level,
-  release on silence, gate, source routing).
+  release on silence, gate, source routing) and checks the read-only
+  output ports the GUI uses for its live display.
 - `tests/clap_check.c` — factory/activate/process smoke test and parameter
-  inventory (24 parameters, GUI extension).
+  inventory (43 parameters: 30 user parameters and 13 read-only outputs).
 - `tests/ui_test.c` — embeds the real X11 UI in a test host under Xvfb and
   drives it with XTest: host→UI values, knob drag, wheel, double-click
-  reset, switch and footswitch clicks, resizes, screenshots.
+  reset, segmented cell clicks, the split spinner, footswitch clicks,
+  output-port values for the live display, resizes, screenshots.
 - `tests/modgui_check.py` — renders the generated modgui in headless Chrome
   at known values and compares every control region with the cairo render.
 

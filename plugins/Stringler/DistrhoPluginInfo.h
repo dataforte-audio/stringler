@@ -21,9 +21,10 @@
 
 #define DISTRHO_PLUGIN_HAS_UI          1
 #define DISTRHO_PLUGIN_IS_RT_SAFE      1
-// DPF counts channels, not buses: one stereo pair per side
-#define DISTRHO_PLUGIN_NUM_INPUTS      2
-#define DISTRHO_PLUGIN_NUM_OUTPUTS     2
+// DPF counts channels, not buses: one mono channel per side (the plugin is
+// a MIDI instrument; the audio path is only a mono passthrough)
+#define DISTRHO_PLUGIN_NUM_INPUTS      1
+#define DISTRHO_PLUGIN_NUM_OUTPUTS     1
 #define DISTRHO_PLUGIN_WANT_MIDI_INPUT  1
 #define DISTRHO_PLUGIN_WANT_MIDI_OUTPUT 1
 #define DISTRHO_PLUGIN_WANT_PROGRAMS   1
@@ -39,7 +40,7 @@
 #define DISTRHO_UI_USE_CAIRO       1
 #define DISTRHO_UI_USER_RESIZABLE  1
 #define DISTRHO_UI_DEFAULT_WIDTH   480
-#define DISTRHO_UI_DEFAULT_HEIGHT  660
+#define DISTRHO_UI_DEFAULT_HEIGHT  840
 
 // Parameter order matches the MIDI engine in PluginStringler.cpp;
 // the passthrough DSP has no controls of its own. Bypass is ours.
@@ -74,7 +75,25 @@ enum Parameters {
     kParamTrackJitter,// stability/jitter removal 0..3
     kParamBendTrig,   // bend vs trigger balance, 0..100 %
     kParamBypass,
+
+    // Live read-only values from the tracker/voice engine, exported as
+    // LV2 output control ports so the UI can draw the note display and the
+    // gate meter (DPF forwards output parameters and mod-host sends them
+    // to the UI). Not presets and not user parameters.
+    kParamOutLevel,     // input level as velocity 0..127
+    kParamOutGatePass,  // 1 = level at/above the gate
+    kParamOutRawNote,   // detected / incoming note, -1 = none
+    kParamOutRawCents,  // tracker pitch offset in cents, -100..100
+    kParamOutVoiceCount,// sounding voices 0..4
+    kParamOutNote0, kParamOutVel0,
+    kParamOutNote1, kParamOutVel1,
+    kParamOutNote2, kParamOutVel2,
+    kParamOutNote3, kParamOutVel3,
+
     kParamCount
 };
+
+// The user-facing parameters (everything before the live outputs).
+constexpr unsigned kParamInputCount = kParamBypass + 1;
 
 #endif // DISTRHO_PLUGIN_INFO_H_INCLUDED

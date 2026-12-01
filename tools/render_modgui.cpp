@@ -40,7 +40,6 @@ static constexpr int KNOB_FRAMES = 61;
 // px() below refuses fractional positions.
 static constexpr double MAIN_BOX = 62.5;
 static constexpr double SMALL_BOX = 42.5;
-static constexpr double SWITCH_BOX = 35.0;
 static constexpr double LED_BOX = 30.0;
 static constexpr double FOOT_BOX = 50.0;
 
@@ -82,11 +81,11 @@ static std::vector<std::pair<int, const char*>> optionsFor(int param)
     return out;
 }
 
-static std::string film(const char* img, int frames, double box)
+static std::string film(const char* img, int frames, double w, double h)
 {
     return std::string("background-image: url(/resources/") + img +
            "{{{ns}}}); background-repeat: no-repeat; background-size: " +
-           px(box * frames) + " " + px(box) + ";";
+           px(w * frames) + " " + px(h) + ";";
 }
 
 static bool write_text(const std::string& path, const std::string& body)
@@ -157,13 +156,24 @@ static double boxOf(const Control& c)
     case kKnob:
         return (c.r >= MAIN_RING) ? MAIN_BOX : SMALL_BOX;
     case kToggle:
-        return SWITCH_BOX;
+        return c.w;
     case kSelect:
         return c.w;
     case kFootswitch:
         return FOOT_BOX;
     default:
         return 0.0;
+    }
+}
+
+// film strip image holding one frame per toggle position
+static const char* toggleImage(const int param)
+{
+    switch (param) {
+    case P_MODE:   return "mode.png";
+    case P_SOURCE: return "source.png";
+    case P_LEGATO: return "legato.png";
+    default:       return "mode.png";
     }
 }
 
@@ -229,16 +239,16 @@ static bool write_modgui_text(const std::string& dir)
             css += std::string(".sl-pedal .sl-") + sym + " { " +
                    place(c.x, c.y, box) + " " +
                    film((c.r >= MAIN_RING) ? "mainknob.png" : "smallknob.png",
-                        KNOB_FRAMES, box) + " }\n";
+                        KNOB_FRAMES, box, box) + " }\n";
         else
-            css += std::string(".sl-pedal .sl-") + sym + " { " + place(c.x, c.y, box) + " " +
-                   film(c.max >= 2.0 ? "switch3.png" : "switch.png",
-                        static_cast<int>(c.max) + 1, box) + " }\n";
+            css += std::string(".sl-pedal .sl-") + sym + " { " +
+                   placeWH(c.x, c.y, c.w, c.h) + " " + film(toggleImage(c.param),
+                        static_cast<int>(c.max) + 1, c.w, c.h) + " }\n";
     }
 
     html += "    <div class=\"sl-led mod-light\" mod-role=\"bypass-light\"></div>\n";
     css += ".mod-pedal.sl-pedal .sl-led { " + place(LED_X, LED_Y, LED_BOX) + " " +
-           film("led.png", 2, LED_BOX) + " background-position: 0px 0px; }\n";
+           film("led.png", 2, LED_BOX, LED_BOX) + " background-position: 0px 0px; }\n";
     // the bypass light: mod-ui styles every .mod-light.on/.off with its own
     // 32x32 red-light images (.mod-pedal .mod-light.on/.off in pedals.css),
     // which would replace our 2-frame strip and stretch/crop it. Out-specify it.
@@ -299,15 +309,15 @@ static bool pedal(const std::string& path, unsigned layers, double scale, const 
     return ok;
 }
 
-// Horizontal film strip: frame i draws `fn(cr, i)` in a box of `box` units.
+// Horizontal film strip: frame i draws `fn(cr, i)` in a box of w x h units.
 template <typename F>
-static bool strip(const std::string& path, int frames, double box, double scale, F fn)
+static bool strip(const std::string& path, int frames, double w, double h, double scale, F fn)
 {
     cairo_t* cr;
-    cairo_surface_t* s = surface(box * frames, box, scale, &cr);
+    cairo_surface_t* s = surface(w * frames, h, scale, &cr);
     for (int i = 0; i < frames; ++i) {
         cairo_save(cr);
-        cairo_translate(cr, i * box + box / 2, box / 2);
+        cairo_translate(cr, i * w + w / 2, h / 2);
         fn(cr, i);
         cairo_restore(cr);
     }
@@ -335,27 +345,36 @@ int main(int argc, char** argv)
     bool ok = true;
 
     // static background: everything but knobs, switches and LED
-    ok &= pedal(dir + "/pedal.png", kLayerBody, sc);
+    ok &= pedal(dir + "/pedal.png", kLayerBodyStatic, sc);
 
     // main brass knobs film strip
-    ok &= strip(dir + "/mainknob.png", KNOB_FRAMES, MAIN_BOX, sc, [](cairo_t* cr, int i) {
+    ok &= strip(dir + "/mainknob.png", KNOB_FRAMES, MAIN_BOX, MAIN_BOX, sc, [](cairo_t* cr, int i) {
         brass_knob(cr, 0, 0, MAIN_KNOB, i / double(KNOB_FRAMES - 1));
     });
 
     // small black knobs film strip
-    ok &= strip(dir + "/smallknob.png", KNOB_FRAMES, SMALL_BOX, sc, [](cairo_t* cr, int i) {
+    ok &= strip(dir + "/smallknob.png", KNOB_FRAMES, SMALL_BOX, SMALL_BOX, sc, [](cairo_t* cr, int i) {
         black_knob(cr, 0, 0, SMALL_KNOB, i / double(KNOB_FRAMES - 1));
     });
 
-    ok &= strip(dir + "/switch.png", 2, SWITCH_BOX, sc, [](cairo_t* cr, int i) {
-        slide_switch(cr, 0, 0, i, 2);
+    // segmented selector film strips (one frame per position)
+    ok &= strip(dir + "/mode.png", 2, 140.0, 25.0, sc, [](cairo_t* cr, int i) {
+        int n = 0;
+        const char* const* labels = toggleLabels(P_MODE, n);
+        segmented(cr, 0, 0, 140.0, 25.0, i, n, labels, 9.0);
+    });
+    ok &= strip(dir + "/source.png", 3, 140.0, 25.0, sc, [](cairo_t* cr, int i) {
+        int n = 0;
+        const char* const* labels = toggleLabels(P_SOURCE, n);
+        segmented(cr, 0, 0, 140.0, 25.0, i, n, labels, 8.0);
+    });
+    ok &= strip(dir + "/legato.png", 2, 125.0, 25.0, sc, [](cairo_t* cr, int i) {
+        int n = 0;
+        const char* const* labels = toggleLabels(P_LEGATO, n);
+        segmented(cr, 0, 0, 125.0, 25.0, i, n, labels, 9.0);
     });
 
-    ok &= strip(dir + "/switch3.png", 3, SWITCH_BOX, sc, [](cairo_t* cr, int i) {
-        slide_switch(cr, 0, 0, i, 3);
-    });
-
-    ok &= strip(dir + "/led.png", 2, LED_BOX, sc, [](cairo_t* cr, int i) {
+    ok &= strip(dir + "/led.png", 2, LED_BOX, LED_BOX, sc, [](cairo_t* cr, int i) {
         led(cr, 0, 0, i == 1);
     });
 

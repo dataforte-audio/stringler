@@ -124,43 +124,57 @@ test: ttl
 	build/sl_test $(CURDIR)/$(BUNDLE)/$(PLUG)_dsp.so
 
 # Drives the real UI under Xvfb with XTest: host->UI values, knob drags,
-# wheel, double-click reset, switches and footswitch clicks, resizing.
-# LV2 control ports (0-based): mode 6, bend 7, steal 8, gate 9,
-# legato 10, legatoms 11, vibdepth 12, vibrate 13, chordshift 14,
-# chordwheel 15, transpose 16, scale 17, root 18, octdown 19,
-# split 20, lowschan 21, highschan 22, brightamt 23, brightcc 24,
-# loudamt 25, loudcc 26, velnorm 27, outchan 28, source 29,
-# tracklow 30, trackres 31, trackbright 32, trackjitter 33, bendtrig 34, bypass 35.
+# wheel, double-click reset, segmented toggles, the split spinner, the
+# footswitch, resizes and screenshots (including the live note display fed
+# through the output control ports).
+# LV2 control ports (0-based): mono in 0, mono out 1, events in 2, events out 3;
+# user parameters: mode 4, bend 5, steal 6, gate 7, legato 8, legatoms 9,
+# vibdepth 10, vibrate 11, chordshift 12, chordwheel 13, transpose 14,
+# scale 15, root 16, octdown 17, split 18, lowschan 19, highschan 20,
+# brightamt 21, brightcc 22, loudamt 23, loudcc 24, velnorm 25, outchan 26,
+# source 27, tracklow 28, trackres 29, trackbright 30, trackjitter 31,
+# bendtrig 32, bypass 33;
+# live outputs: level 34, gate 35, note 36, cents 37, voices 38,
+# note0..3 39/41/43/45, vel0..3 40/42/44/46.
 UI_SHOTS ?= build/ui-shots
 test-ui: ttl
 	mkdir -p build $(UI_SHOTS)
 	$(CC) -O2 -o build/ui_test tests/ui_test.c -ldl -lm -lX11 -lXtst
 	xvfb-run -a -s "-screen 0 1400x1400x24" build/ui_test \
 	  $(CURDIR)/$(BUNDLE)/$(PLUG)_ui.so http://dataforte.net/plugins/$(PLUG) \
-	  $(CURDIR)/$(BUNDLE)/ 480x660 portmap:lv2_enabled=35 \
-	  size:480x660 shot:$(UI_SHOTS)/default.png \
-	  set:6=1 set:7=48 set:35=0 shot:$(UI_SHOTS)/host-values.png \
-	  hover:55,100 shot:$(UI_SHOTS)/tooltip.png \
-	  drag:55,100,-60 expect:7\>12 \
-	  wheel:415,100,3 expect:11\>30 \
-	  drag:55,200,60 expect:12\<200 dclick:55,200 expect:12=0 \
-	  click:55,43.75 expect:6=0 \
-	  set:17=0 click:205,300 expect:17=1 \
-	  set:20=0 click:205,462 expect:20=40 \
-	  click:85,620 expect:29=0 \
-	  click:85,620 expect:29=1 \
-	  click:85,620 expect:29=2 \
-	  drag:50,555,-30 expect:30\>40 \
-	  click:240,620 expect:35=1 \
+	  $(CURDIR)/$(BUNDLE)/ 480x840 portmap:lv2_enabled=33 \
+	  size:480x840 shot:$(UI_SHOTS)/default.png \
+	  set:4=1 set:5=48 set:33=0 shot:$(UI_SHOTS)/host-values.png \
+	  hover:382.5,200.0 shot:$(UI_SHOTS)/tooltip.png \
+	  drag:55,378.75,-60 expect:5\>12 \
+	  wheel:415,378.75,3 expect:11\>5 \
+	  drag:175,378.75,60 expect:9\<30 dclick:175,378.75 expect:9=30 \
+	  click:347.5,112.5 expect:4=0 \
+	  wheel:382.5,112.5,1 expect:4=1 \
+	  wheel:382.5,112.5,-1 expect:4=0 \
+	  set:15=0 click:92.5,580 expect:15=1 \
+	  set:18=0 click:105,656.25 expect:18=40 \
+	  click:168,649 expect:18=41 \
+	  click:168,663 expect:18=40 \
+	  click:335,146.25 expect:27=0 \
+	  click:382.5,146.25 expect:27=1 \
+	  click:429,146.25 expect:27=2 \
+	  drag:55,268.75,-30 expect:28\>40 \
+	  click:240,800 expect:33=1 \
+	  click:240,800 expect:33=0 \
+	  set:34=96 set:35=1 set:36=59 set:37=-7 set:38=4 \
+	  set:39=40 set:40=88 set:41=47 set:42=74 set:43=52 set:44=66 set:45=59 set:46=115 \
+	  hover:240,65 \
+	  set:4=1 set:27=2 shot:$(UI_SHOTS)/telemetry-poly.png \
+	  set:39=59 set:40=96 set:4=0 shot:$(UI_SHOTS)/telemetry-mono.png \
 	  resize:690x950 size:690x950 shot:$(UI_SHOTS)/690x950.png \
-	  resize:500x373 shot:$(UI_SHOTS)/500x373-letterbox.png \
-	  click:240,620 expect:35=0
+	  resize:500x373 shot:$(UI_SHOTS)/500x373-letterbox.png
 
 # CLAP: load through the factory, activate, process, list parameters
 test-clap: ttl
 	mkdir -p build
 	$(CC) -O2 -std=c11 -Idpf/distrho/src -o build/clap_check tests/clap_check.c -ldl -lm
-	build/clap_check bin/$(PLUG).clap net.dataforte.$(PLUG) 30
+	build/clap_check bin/$(PLUG).clap net.dataforte.$(PLUG) 43
 
 test-all: test test-clap test-ui test-modgui
 

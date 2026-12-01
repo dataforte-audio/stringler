@@ -303,9 +303,9 @@ for the note's life.
 
 ## 8. Control reference
 
-Symbols are stable identifiers (LV2 ports 6 + index; Bypass is port 35). Ranges
-are the host-facing ranges; "estimate" marks values the binary does not pin
-down.
+Symbols are stable identifiers (LV2 ports 4 + index; Bypass is port 33;
+the read-only outputs start at port 34). Ranges are the host-facing
+ranges; "estimate" marks values the binary does not pin down.
 
 ### Tracker
 
@@ -344,6 +344,22 @@ down.
 | `loudamt` / `loudcc` | Loudness Amt / CC# | 0–2 / 0–127 | 0 / 7 | velocity-driven loudness CC |
 | `steal` | Note Steal | 0–12 st | 1 | poly: steal the nearest voice within this interval |
 | `bypass` | Bypass | Off/On | Off | raw passthrough |
+
+### Live outputs (read-only)
+
+These are not user parameters: the DSP writes them every block and the
+host forwards them to the UI for the note display and gate meter (LV2
+output control ports 34…46; read-only parameters in VST3/CLAP).
+
+| Symbol | Name | Range | Meaning |
+|---|---|---|---|
+| `out_level` | Input Level | 0–127 | current input level as velocity (audio RMS or the last MIDI velocity) |
+| `out_gate` | Gate Open | 0/1 | level or velocity at/above the gate |
+| `out_note` | Input Note | −1…127 | detector note (audio) or incoming note (MIDI); −1 = none |
+| `out_cents` | Input Cents | −100…100 | MONO tracker pitch offset from the detected note |
+| `out_voices` | Voice Count | 0–4 | sounding voices reported by the display |
+| `out_note0…3` | Voice 1…4 Note | −1…127 | sounding root notes, lowest first; −1 = slot idle |
+| `out_vel0…3` | Voice 1…4 Velocity | 0–127 | velocity of the matching voice |
 
 ## 9. Interactions and worked examples
 
@@ -425,3 +441,8 @@ Note off latency is deliberately shorter: two silent analyses.
 * Parameters with named values are DPF enumerations, so hosts present Mono/Poly,
   scales, notes and channels as named dropdowns. The faceplate uses selector
   badges for them, and the modgui uses mod-ui's native select widget.
+* The live note display and gate meter use 13 read-only output parameters
+  (LV2 output control ports 34…46, read-only parameters in VST3/CLAP):
+  five scalars and the four note/velocity pairs. `publishTelemetry()` fills
+  them at the end of every `run()`; it allocates nothing and never touches
+  the audio buffers.

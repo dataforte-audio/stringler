@@ -10,9 +10,10 @@
  *   legato glide (deferred landing + pitch-bend ramp), bypass passthrough.
  *
  * DPF port layout (channels, not buses):
- *   0: audio in L   1: audio in R   2: audio out L   3: audio out R
- *   4: events in    5: events out
- *   6..29: control ports (24 parameters; port 29 = bypass = lv2:enabled)
+ *   0: audio in    1: audio out
+ *   2: events in   3: events out
+ *   4..33: the 30 user parameters (port 33 = bypass = lv2:enabled)
+ *   34..46: live read-only outputs for the UI display
  *
  * Usage: ./sl_test /path/to/stringler.lv2/stringler_dsp.so
  */
@@ -43,16 +44,16 @@ struct _LV2_Descriptor {
   void *reserved;
 };
 
-/* DPF port layout: audio in L/R, audio out L/R, events in/out, controls */
-#define P_INL     0
-#define P_INR     1
-#define P_OUTL    2
-#define P_OUTR    3
-#define P_EVIN    4
-#define P_EVOUT   5
-#define P_CTRL    6
+/* DPF port layout: mono audio in/out, events in/out, controls */
+#define P_IN      0
+#define P_OUT     1
+#define P_EVIN    2
+#define P_EVOUT   3
+#define P_CTRL    4
 #define NCTRL     30
-#define P_BYPASS  (P_CTRL + 23)
+/* live engine values exported after the 30 user parameters */
+#define P_OUTCTRL (P_CTRL + NCTRL)
+#define NOUTCTRL  13
 
 /* parameter indices (must match the Parameters enum in
    plugins/Stringler/DistrhoPluginInfo.h) */
@@ -67,7 +68,8 @@ enum { MODE, BEND, STEAL, GATE, LEGATO, LEGATOMS, VIBDEPTH, VIBRATE,
 static int failures = 0;
 static const LV2_Descriptor *desc;
 static float ctrl[NCTRL];
-static float inL[BLOCK], inR[BLOCK], outL[BLOCK], outR[BLOCK];
+static float outctrl[NOUTCTRL];
+static float in[BLOCK], out[BLOCK];
 
 /* LV2 hosts hand the plugin a buffer whose first LV2_Atom header is
    followed by the sequence body and the events. atom.size is the usable
@@ -214,12 +216,12 @@ open_plugin(double sr)
   (void)sr;
   for (int i = 0; i < NCTRL; ++i)
     desc->connect_port(last_handle, P_CTRL + i, &ctrl[i]);
+  for (int i = 0; i < NOUTCTRL; ++i)
+    desc->connect_port(last_handle, P_OUTCTRL + i, &outctrl[i]);
   desc->connect_port(last_handle, P_EVIN, evin);
   desc->connect_port(last_handle, P_EVOUT, evout);
-  desc->connect_port(last_handle, P_OUTL, outL);
-  desc->connect_port(last_handle, P_OUTR, outR);
-  desc->connect_port(last_handle, P_INL, inL);
-  desc->connect_port(last_handle, P_INR, inR);
+  desc->connect_port(last_handle, P_OUT, out);
+  desc->connect_port(last_handle, P_IN, in);
   desc->activate(last_handle);
   g_block_start = 0;
 }
@@ -264,8 +266,7 @@ fill_notes(const int* notes, int count, double amp)
 {
   static double phase[8];
   if (amp <= 0.0) {
-    memset(inL, 0, sizeof(inL));
-    memset(inR, 0, sizeof(inR));
+    memset(in, 0, sizeof(in));
     return;
   }
   for (int i = 0; i < BLOCK; ++i) {
@@ -276,7 +277,7 @@ fill_notes(const int* notes, int count, double amp)
       if (phase[k] > 2.0 * M_PI)
         phase[k] -= 2.0 * M_PI;
     }
-    inL[i] = inR[i] = (float)sum;
+    in[i] = (float)sum;
   }
 }
 
@@ -285,13 +286,12 @@ static void
 fill_audio(double freq, double amp)
 {
   if (amp <= 0.0) {
-    memset(inL, 0, sizeof(inL));
-    memset(inR, 0, sizeof(inR));
+    memset(in, 0, sizeof(in));
     return;
   }
   const double w = 2.0 * M_PI * freq / 48000.0;
   for (int i = 0; i < BLOCK; ++i) {
-    inL[i] = inR[i] = (float)(amp * sin(g_phase));
+    in[i] = (float)(amp * sin(g_phase));
     g_phase += w;
     if (g_phase > 2.0 * M_PI)
       g_phase -= 2.0 * M_PI;
@@ -982,7 +982,7 @@ int main(int argc, char **argv)
         }
       }
       for (int i = 0; i < BLOCK; ++i)
-        inL[i] = inR[i] = (rand() % 2001 / 1000.0f - 1.0f) * 0.5f;
+        in[i] = (rand() % 2001 / 1000.0f - 1.0f) * 0.5f;
 
       evin_reset();
       evout_prepare();
@@ -1003,15 +1003,80 @@ int main(int argc, char **argv)
         }
       }
       for (int i = 0; i < BLOCK; ++i)
-        if (!isfinite(outL[i]) || fabsf(outL[i]) > 2.0f)
+        if (!isfinite(out[i]) || fabsf(out[i]) > 2.0f)
           stable = 0;
     }
     check(stable, "4096 blocks random notes + random parameters: well-formed, finite");
   }
 
-  /* --- 11: other sample rates ------------------------------------------- */
+  /* --- 11: live output parameters (UI telemetry) ---------------------- */
   {
     close_plugin();
+    defaults_all_zero();
+    last_handle = desc->instantiate(desc, SR, NULL,
+                                    (const void *const *)host_get_features(BLOCK));
+    check(last_handle != NULL, "instantiate for telemetry @48k");
+    if (last_handle) {
+      open_plugin(SR);
+      ctrl[SOURCE] = 1.0f;   /* MIDI input */
+      ctrl[GATE] = 0.1f;
+      ctrl[MODE] = 0.0f;
+
+      /* note on: level/gate/note/voices/velocity are exported for the UI */
+      evin_reset();
+      evout_prepare();
+      evin_note(0, 0, 60, 100);
+      run_block();
+      check(outctrl[0] > 99.0f && outctrl[0] < 101.0f &&
+            outctrl[1] > 0.5f && (int)outctrl[2] == 60 &&
+            (int)outctrl[4] == 1 && (int)outctrl[5] == 60 &&
+            (int)outctrl[6] == 100,
+            "telemetry: note, velocity and gate exported on the output ports");
+
+      evin_reset();
+      evout_prepare();
+      evin_note(0, 0, 60, 0);
+      run_block();
+      check((int)outctrl[4] == 0 && (int)outctrl[5] == -1,
+            "telemetry: voice slot cleared on note off");
+
+      /* a velocity below the gate reports the level but no voice */
+      ctrl[GATE] = 0.5f;
+      evin_reset();
+      evout_prepare();
+      evin_note(0, 0, 62, 50);
+      run_block();
+      check((int)outctrl[0] == 50 && (int)outctrl[1] == 0 &&
+            (int)outctrl[4] == 0,
+            "telemetry: a gated note shows the level with the gate closed");
+
+      /* poly: two voices, sorted low to high for stable UI slots */
+      ctrl[GATE] = 0.0f;
+      ctrl[MODE] = 1.0f;
+      evin_reset();
+      evout_prepare();
+      evin_note(0, 0, 64, 90);
+      evin_note(0, 0, 60, 80);
+      run_block();
+      check((int)outctrl[4] == 2 && (int)outctrl[5] == 60 &&
+            (int)outctrl[6] == 80 && (int)outctrl[7] == 64 &&
+            (int)outctrl[8] == 90,
+            "telemetry: poly voice slots report notes and velocities");
+
+      /* bypass: the display goes idle */
+      ctrl[BYPASS] = 0.0f;
+      evin_reset();
+      evout_prepare();
+      run_block();
+      check((int)outctrl[0] == 0 && (int)outctrl[4] == 0 &&
+            (int)outctrl[5] == -1,
+            "telemetry: bypass clears the display");
+      close_plugin();
+    }
+  }
+
+  /* --- 12: other sample rates ----------------------------------------- */
+  {
     const double rates[] = { 44100, 88200, 96000 };
     for (int i = 0; i < 3; ++i) {
       defaults_all_zero();

@@ -30,6 +30,9 @@ SELECT_MAX = 14.0  # native <select> elements cannot match the cairo badge
                    # a misplaced or wrong-sized select still measures >40
 SELECT_ICON_MAX = 19.0  # the chord-wheel cairo badge also draws a chord
                         # symbol, which a native select cannot show
+SELECT_SPLIT_MAX = 20.0 # the split readout is a segmented display (note,
+                        # MIDI number and spinner), deliberately richer than
+                        # a native select; placement still fails above ~40
 
 
 def main():
@@ -132,6 +135,8 @@ document.body.insertAdjacentHTML('beforeend', '<div id="stuck">' + stuck.join(',
         limit = SELECT_MAX if name.startswith("sl-select-") else REGION_MAX
         if name == "sl-select-chordwheel":
             limit = SELECT_ICON_MAX
+        if name == "sl-select-split":
+            limit = SELECT_SPLIT_MAX
         print("  %-12s mean |diff| %5.2f" % (name, rd))
         if rd > limit:
             region_fail.append(name)
