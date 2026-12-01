@@ -910,7 +910,7 @@ protected:
     const char* getMaker() const override { return "Dataforte"; }
     const char* getHomePage() const override { return "https://dataforte.net"; }
     const char* getLicense() const override { return "GPL-2.0-or-later"; }
-    uint32_t getVersion() const override { return d_version(0, 9, 0); }
+    uint32_t getVersion() const override { return d_version(0, 9, 1); }
 
     void initAudioPort(bool input, uint32_t index, AudioPort& port) override
     {
