@@ -168,7 +168,8 @@ test-ui: ttl
 	  set:4=1 set:27=2 shot:$(UI_SHOTS)/telemetry-poly.png \
 	  set:39=59 set:40=96 set:4=0 shot:$(UI_SHOTS)/telemetry-mono.png \
 	  resize:690x950 size:690x950 shot:$(UI_SHOTS)/690x950.png \
-	  resize:500x373 shot:$(UI_SHOTS)/500x373-letterbox.png
+	  resize:500x373 shot:$(UI_SHOTS)/500x373-letterbox.png \
+	  program:0,1 shot:$(UI_SHOTS)/preset.png
 
 # CLAP: load through the factory, activate, process, list parameters
 test-clap: ttl
