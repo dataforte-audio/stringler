@@ -117,6 +117,12 @@ The audio ports are a transparent mono passthrough (a plain buffer
 copy), so the plugin also loads in hosts and pedalboards that expect an
 effect; all of Stringler's processing is MIDI.
 
+The plugin reports no host latency. The audio output is sample-exact with
+the input, while the notes are emitted one tracker window after the sound
+(see the MODE/Pitch Res latency notes above); a host's plugin-delay
+compensation applies to audio paths, so claiming that window as latency
+would only misalign the dry signal. Use a short window for tight playing.
+
 ## Controls
 
 All parameters are LV2 control ports (port 4 + parameter index). The
