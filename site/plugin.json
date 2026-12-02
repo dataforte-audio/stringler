@@ -1,0 +1,41 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dataforte-audio/site-spec/v1/plugin.schema.json",
+  "schema_version": 1,
+  "id": "stringler",
+  "name": "Stringler",
+  "tagline": "Audio or MIDI in, expressive guitar MIDI out",
+  "categories": [
+    "midi"
+  ],
+  "tags": [
+    "guitar-midi",
+    "midi",
+    "tracker",
+    "legato"
+  ],
+  "features": [
+    "YIN tracker for a single line, harmonic comb for chords",
+    "Legato glide with bending, automatic vibrato, note stealing",
+    "Chord shift and chord wheel, scale filter, transposition",
+    "Lows/highs channel split and velocity-driven CCs"
+  ],
+  "status": "stable",
+  "hero": "images/hero.png",
+  "hero_alt": "Stringler at its default settings",
+  "gallery": [],
+  "demos": [],
+  "presets_file": "presets.json",
+  "attribution": [
+    {
+      "name": "DPF",
+      "license": "GPL-2.0-or-later",
+      "url": "https://github.com/DISTRHO/DPF"
+    },
+    {
+      "name": "Faust",
+      "license": "GPL-2.0-or-later",
+      "url": "https://faust.grame.fr"
+    }
+  ],
+  "links": {}
+}

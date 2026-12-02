@@ -1,0 +1,73 @@
+[
+  {
+    "name": "Open Strings",
+    "values": {},
+    "source": "house default: monophonic tracking with modest glides"
+  },
+  {
+    "name": "Singing Line",
+    "values": {
+      "steal": 2,
+      "legatoms": 40,
+      "vibdepth": 30,
+      "octdown": 0,
+      "loudamt": 1
+    },
+    "source": "house design: singing legato lead line with gentle vibrato"
+  },
+  {
+    "name": "Chord Cycle",
+    "values": {
+      "mode": 1,
+      "bend": 6,
+      "steal": 3,
+      "legatoms": 20,
+      "chordwheel": 1,
+      "octdown": 0,
+      "brightamt": 1,
+      "loudamt": 1
+    },
+    "source": "house design: polyphonic strumming cycling major chords (chord wheel)"
+  },
+  {
+    "name": "Midnight Shades",
+    "values": {
+      "steal": 2,
+      "legatoms": 35,
+      "vibdepth": 40,
+      "vibrate": 4,
+      "scale": 2,
+      "octdown": 0.5,
+      "brightamt": 0.5,
+      "loudamt": 1.5
+    },
+    "source": "house design: minor scale filter, expressive vibrato, octave-down on the low strings"
+  },
+  {
+    "name": "Tight Rhythm",
+    "values": {
+      "mode": 1,
+      "bend": 0,
+      "gate": 0.2,
+      "legato": 0,
+      "octdown": 0,
+      "brightamt": 1,
+      "velnorm": 80
+    },
+    "source": "house design: tight polyphonic rhythm guitar, no bends, velocity-normalized"
+  },
+  {
+    "name": "Long Glide",
+    "values": {
+      "bend": 24,
+      "steal": 3,
+      "gate": 0.05,
+      "legatoms": 80,
+      "vibdepth": 50,
+      "vibrate": 3,
+      "octdown": 0.5,
+      "loudamt": 1
+    },
+    "source": "house design: long glides and deep slow vibrato"
+  }
+]
