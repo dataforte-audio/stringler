@@ -1100,6 +1100,54 @@ int main(int argc, char **argv)
     }
   }
 
+  /* --- freewheeling: block size must not change the audio output ------- */
+  {
+    static float sig[4096], fixed[4096], patched[4096];
+    const int pat[] = { 1, 3, 7, 33, 2, BLOCK - 1, 5, BLOCK / 2 };
+    const int npat = (int)(sizeof pat / sizeof pat[0]);
+    char msg[160];
+    int ok = 1;
+    for (int i = 0; i < 4096; ++i)
+      sig[i] = (float)(0.2 * sin(2.0 * 3.14159265358979323846 * 440.0 *
+                                 i / 48000.0));
+    for (int pass = 0; pass < 2; ++pass) {
+      float *dst = pass ? patched : fixed;
+      int pos = 0, k = 0;
+      defaults_all_zero();
+      ctrl[SOURCE] = 1.0f;   /* MIDI input; the audio path is a copy */
+      last_handle = desc->instantiate(desc, SR, NULL,
+                                     (const void *const *)host_get_features(BLOCK));
+      if (!last_handle) {
+        ok = 0;
+        break;
+      }
+      open_plugin(SR);
+      while (pos < 4096) {
+        int n = pass ? pat[k++ % npat] : BLOCK;
+        if (n > 4096 - pos)
+          n = 4096 - pos;
+        memcpy(in, sig + pos, (size_t)n * sizeof(float));
+        evin_reset();
+        evout_prepare();
+        desc->run(last_handle, (uint32_t)n);
+        g_block_start += n;
+        memcpy(dst + pos, out, (size_t)n * sizeof(float));
+        pos += n;
+      }
+      close_plugin();
+    }
+    double maxdiff = 0.0;
+    for (int i = 0; i < 4096; ++i) {
+      double d = fabs(fixed[i] - patched[i]);
+      if (d > maxdiff)
+        maxdiff = d;
+    }
+    snprintf(msg, sizeof msg,
+             "block size 1..%d does not change the output (maxdiff %.1e)",
+             BLOCK, maxdiff);
+    check(ok && maxdiff < 1e-6, msg);
+  }
+
   dlclose(lib);
   printf("\n%s (%d failure%s)\n", failures ? "TESTS FAILED" : "ALL TESTS PASSED",
          failures, failures == 1 ? "" : "s");
