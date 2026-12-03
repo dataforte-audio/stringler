@@ -184,7 +184,8 @@ test-all: test test-clap test-ui test-modgui
 # Every film strip must be placed at the same frame as the cairo render,
 # so all 24 parameter values are passed (plus the LED state, which
 # follows bypass).
-test-modgui: build/render_modgui modgui
+test-modgui: build/render_modgui modgui ttl
+	python3 tests/modgui_ports_check.py $(BUNDLE)/$(PLUG)_dsp.ttl modgui/icon.html
 	build/render_modgui --preview build/modgui-ref.png 1.6 \
 	  0 12 1 0.1 1 30 0 5 0 0 0 0 0 1 50 1 1 0 1 0 7 0 1 2 40 0 2 0 50 > /dev/null
 	python3 tests/modgui_check.py modgui build build/modgui-ref.png \
